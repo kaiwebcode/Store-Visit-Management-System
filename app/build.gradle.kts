@@ -40,7 +40,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".day18"
-            manifestPlaceholders["appName"] = "StoreVisit Day18"
+            manifestPlaceholders["appName"] = "Store Visit Manager"
             buildConfigField("String", "DAY17_BACKEND_HOST", "\"${day17BackendHost.get()}\"")
         }
         release {
