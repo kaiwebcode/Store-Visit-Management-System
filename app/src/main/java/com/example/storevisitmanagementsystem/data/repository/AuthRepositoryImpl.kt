@@ -37,7 +37,7 @@ class AuthRepositoryImpl(
         } catch (e: IOException) {
             Resource.Error("Network error. Please check your connection and try again.")
         } catch (e: Exception) {
-            Resource.Error("An unexpected error occurred: ${e.localizedMessage}")
+            Resource.Error("Sign-in could not be completed. Please try again.")
         }
     }
 

@@ -2,6 +2,7 @@ package com.example.storevisitmanagementsystem.data.remote.api.mock
 
 import android.content.Context
 import com.example.storevisitmanagementsystem.BuildConfig
+import com.example.storevisitmanagementsystem.data.remote.api.selectBackendHost
 import com.example.storevisitmanagementsystem.data.remote.model.ApiResponse
 import com.example.storevisitmanagementsystem.data.remote.model.ApiError
 import com.example.storevisitmanagementsystem.data.remote.model.LoginRequest
@@ -29,10 +30,6 @@ class MockApiInterceptor(appContext: Context) : Interceptor {
                android.os.Build.PRODUCT.contains("sdk")
     }
 
-    private fun getBackendHost(): String {
-        return if (isEmulator()) "10.0.2.2" else BuildConfig.DAY17_BACKEND_HOST
-    }
-
     @Throws(IOException::class)
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -45,8 +42,9 @@ class MockApiInterceptor(appContext: Context) : Interceptor {
                 .request(request)
                 .protocol(Protocol.HTTP_1_1)
 
-            if (request.url.host == "api.storevisit.mock" && getBackendHost().isNotBlank()) {
-                val backendUrl = request.url.newBuilder().scheme("http").host(getBackendHost()).port(3000).build()
+            if (request.url.host == "api.storevisit.mock") {
+                val host = selectBackendHost(BuildConfig.DAY17_BACKEND_HOST, isEmulator())
+                val backendUrl = request.url.newBuilder().scheme("http").host(host).port(3000).build()
                 val backendRequest = request.newBuilder().url(backendUrl).build()
                 when {
                     path.endsWith("/auth/login") -> return chain.proceed(backendRequest)

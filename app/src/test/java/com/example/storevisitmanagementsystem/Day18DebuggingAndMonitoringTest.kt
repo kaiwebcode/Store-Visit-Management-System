@@ -9,7 +9,9 @@ import com.example.storevisitmanagementsystem.data.local.db.entity.TaskEntity
 import com.example.storevisitmanagementsystem.data.local.preferences.ITokenManager
 import com.example.storevisitmanagementsystem.data.remote.api.ApiService
 import com.example.storevisitmanagementsystem.data.remote.model.*
+import com.example.storevisitmanagementsystem.data.repository.SyncRecovery
 import com.example.storevisitmanagementsystem.data.repository.SyncRepositoryImpl
+import com.example.storevisitmanagementsystem.data.repository.syncRecovery
 import com.example.storevisitmanagementsystem.util.Resource
 import com.example.storevisitmanagementsystem.sync.InFlightSync
 import com.google.gson.Gson
@@ -110,6 +112,7 @@ class Day18DebuggingAndMonitoringTest {
 
         val result500 = syncRepository.syncPendingOperations("usr_001")
         assertTrue("HTTP 500 must return Resource.Error", result500 is Resource.Error)
+        assertEquals(SyncRecovery.BACKOFF, (result500 as Resource.Error).syncRecovery)
         assertEquals("PENDING", fakeSyncQueueDao.ops.single().status)
         assertEquals("PENDING_INSERT", fakeTaskDao.tasks.single().syncStatus)
 
@@ -145,6 +148,7 @@ class Day18DebuggingAndMonitoringTest {
         val result401 = syncRepository.syncPendingOperations("usr_401")
         assertTrue("HTTP 401 must return Resource.Error", result401 is Resource.Error)
         assertTrue((result401 as Resource.Error).message!!.contains("401"))
+        assertEquals(SyncRecovery.SIGN_IN, result401.syncRecovery)
 
         // Verify active token is invalidated
         assertNull("Auth token must be cleared on 401", fakeTokenManager.getAuthToken())
@@ -386,6 +390,9 @@ class Day18DebuggingAndMonitoringTest {
         override fun getTasksForStoreSync(userId: String, storeId: String): List<TaskEntity> = tasks
         override fun getTaskById(taskId: String, userId: String, storeId: String): Flow<TaskEntity?> =
             flowOf(tasks.find { it.taskId == taskId })
+        override fun getTaskByIdIncludingDeleted(taskId: String): TaskEntity? =
+            tasks.find { it.taskId == taskId }
+
         override fun getTaskByIdSync(taskId: String, userId: String, storeId: String): TaskEntity? =
             tasks.find { it.taskId == taskId }
         override fun insertTask(task: TaskEntity) { tasks.removeAll { it.taskId == task.taskId }; tasks.add(task) }

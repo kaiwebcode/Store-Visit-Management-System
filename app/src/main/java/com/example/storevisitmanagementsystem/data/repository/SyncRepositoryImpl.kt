@@ -52,11 +52,11 @@ class SyncRepositoryImpl(
         val token = tokenManager.getAuthTokenForUser(userId)
             ?: run {
                 Log.w(TAG, "Sync aborted: No active session for userId=$userId")
-                return@withContext Resource.Error("No active session for this account.")
+                return@withContext SyncError(SyncRecovery.SIGN_IN, "No active session for this account.")
             }
         if (token.startsWith(Constants.LOCAL_MOCK_TOKEN_PREFIX)) {
             Log.d(TAG, "Sync skipped: Local-only mock session for userId=$userId")
-            return@withContext Resource.Error("Local-only session. Backend sign-in required.")
+            return@withContext SyncError(SyncRecovery.SIGN_IN, "Local-only session. Backend sign-in required.")
         }
 
         // WorkManager serializes runs for this account. Queue entries remain pending
@@ -120,9 +120,7 @@ class SyncRepositoryImpl(
 
             val photoResult = executePhotoUpload(token, op, userId)
             if (photoResult is Resource.Error) {
-                if (!isPermanent(photoResult)) {
-                    return Resource.Error(photoResult.message ?: "Photo upload failed")
-                }
+                if (photoResult.syncRecovery != SyncRecovery.REJECTED) return photoResult
                 markPermanentFailure(op, photoResult.message.orEmpty())
                 taskId?.let(blockedTasks::add)
             } else {
@@ -134,9 +132,6 @@ class SyncRepositoryImpl(
         if (taskResult is Resource.Error) return taskResult
         return Resource.Success(totalProcessed)
     }
-
-    private fun isPermanent(result: Resource.Error<*>): Boolean =
-        result.message?.startsWith("Permanent error") == true
 
     private fun parentTaskId(op: SyncQueueEntity): String? {
         if (op.entityType == "TASK") return op.entityId
@@ -165,7 +160,7 @@ class SyncRepositoryImpl(
             )
         }
         val result = sendTaskBatch(token, userId, operations, eligible)
-        if (result !is Resource.Error || !isPermanent(result)) return result
+        if (result !is Resource.Error || result.syncRecovery != SyncRecovery.REJECTED) return result
 
         // The server rolls back the entire batch on rejection. Split in queue order
         // to isolate the rejected operation without acknowledging the other entries.
@@ -197,7 +192,7 @@ class SyncRepositoryImpl(
             )
             if (tokenManager.getAuthTokenForUser(userId) != token) {
                 Log.w(TAG, "Task batch aborted: Token mismatch for userId=$userId")
-                return Resource.Error("No active session for this account.")
+                return SyncError(SyncRecovery.SIGN_IN, "No active session for this account.")
             }
             Log.d(TAG, "Posting task batch ${batchRequest.batchId} with ${taskOps.size} operation(s)")
             val records = queueEntities.map { InFlightSync.Record(userId, it.entityId) }.toSet()
@@ -206,14 +201,14 @@ class SyncRepositoryImpl(
             if (response.code() == 401) {
                 val invalidated = tokenManager.handle401(token)
                 Log.w(TAG, "HTTP 401 during task sync (sessionInvalidated=$invalidated)")
-                return Resource.Error("HTTP 401 Unauthorized: Session token expired. Local data preserved.")
+                return SyncError(SyncRecovery.SIGN_IN, "HTTP 401 Unauthorized: Session token expired. Local data preserved.")
             }
 
             if (!response.isSuccessful || response.body()?.success != true) {
                 val errorMsg = failureMessage(response)
                 if (response.code() in 400..499 && response.code() !in listOf(408, 429)) {
                     Log.e(TAG, "Permanent client error (HTTP ${response.code()}): $errorMsg.")
-                    return Resource.Error("Permanent error (HTTP ${response.code()}): $errorMsg")
+                    return SyncError(SyncRecovery.REJECTED, "Permanent error (HTTP ${response.code()}): $errorMsg")
                 }
                 Log.w(TAG, "Server error (HTTP ${response.code()}): $errorMsg. Retrying via WorkManager.")
                 return Resource.Error("Server error (${response.code()}): $errorMsg")
@@ -247,18 +242,18 @@ class SyncRepositoryImpl(
         token: String,
         op: SyncQueueEntity,
         userId: String
-    ): Resource<Unit> {
+    ): Resource<Int> {
         return try {
             val photoEntity = photoEvidenceDao.getPhotoById(op.entityId, userId)
                 ?: run {
                     Log.e(TAG, "Permanent error: Photo record ${op.entityId} missing in local DB")
-                    return Resource.Error("Permanent error: photo record ${op.entityId} not found.")
+                    return SyncError(SyncRecovery.REJECTED, "Permanent error: photo record ${op.entityId} not found.")
                 }
 
             val photoFile = File(photoEntity.localFilePath)
             if (!photoFile.exists() || photoFile.length() == 0L) {
                 Log.e(TAG, "Permanent error: Photo file missing or empty")
-                return Resource.Error("Permanent error: photo file missing locally.")
+                return SyncError(SyncRecovery.REJECTED, "Permanent error: photo file missing locally.")
             }
 
             val textMediaType = "text/plain".toMediaTypeOrNull()
@@ -275,7 +270,7 @@ class SyncRepositoryImpl(
 
             if (tokenManager.getAuthTokenForUser(userId) != token) {
                 Log.w(TAG, "Photo upload aborted: Token mismatch for userId=$userId")
-                return Resource.Error("No active session for this account.")
+                return SyncError(SyncRecovery.SIGN_IN, "No active session for this account.")
             }
             Log.d(TAG, "Uploading photo photoId=${photoEntity.photoId}, opId=${op.operationId}, fileSizeBytes=${photoFile.length()}")
             val response = InFlightSync.during(
@@ -288,14 +283,14 @@ class SyncRepositoryImpl(
             if (response.code() == 401) {
                 val invalidated = tokenManager.handle401(token)
                 Log.w(TAG, "HTTP 401 during photo upload (sessionInvalidated=$invalidated)")
-                return Resource.Error("HTTP 401 Unauthorized: Session token expired. Local photo preserved.")
+                return SyncError(SyncRecovery.SIGN_IN, "HTTP 401 Unauthorized: Session token expired. Local photo preserved.")
             }
 
             if (!response.isSuccessful || response.body()?.success != true) {
                 val errorMsg = failureMessage(response)
                 if (response.code() in 400..499 && response.code() !in listOf(408, 429)) {
                     Log.e(TAG, "Permanent error uploading photo (HTTP ${response.code()}): $errorMsg")
-                    return Resource.Error("Permanent error uploading photo (HTTP ${response.code()}): $errorMsg")
+                    return SyncError(SyncRecovery.REJECTED, "Permanent error uploading photo (HTTP ${response.code()}): $errorMsg")
                 }
                 Log.w(TAG, "Server error uploading photo (HTTP ${response.code()}): $errorMsg")
                 return Resource.Error("Server error (${response.code()}): $errorMsg")
@@ -318,7 +313,7 @@ class SyncRepositoryImpl(
                 refreshTaskStatus(userId, photoEntity.taskId, remaining)
             }
             Log.i(TAG, "Photo upload succeeded: photoId=${photoEntity.photoId}")
-            Resource.Success(Unit)
+            Resource.Success(1)
         } catch (e: CancellationException) {
             Log.d(TAG, "Photo upload cancelled")
             throw e

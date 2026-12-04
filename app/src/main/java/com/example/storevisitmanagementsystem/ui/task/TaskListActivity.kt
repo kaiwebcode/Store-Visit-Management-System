@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Toast
 import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -18,13 +17,18 @@ import com.example.storevisitmanagementsystem.data.repository.PhotoRepositoryImp
 import com.example.storevisitmanagementsystem.data.repository.TaskRepositoryImpl
 import com.example.storevisitmanagementsystem.databinding.ActivityTaskListBinding
 import com.example.storevisitmanagementsystem.util.Constants
+import com.example.storevisitmanagementsystem.util.Resource
+import com.example.storevisitmanagementsystem.ui.AnimatedActivity
+import com.example.storevisitmanagementsystem.util.AnimationUtils.animateEntrance
+import com.example.storevisitmanagementsystem.util.AnimationUtils.showWithFade
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setupPressScaleFeedback
 import com.example.storevisitmanagementsystem.sync.SyncManager
 import com.example.storevisitmanagementsystem.ui.auth.LoginActivity
 import com.example.storevisitmanagementsystem.util.ImageStorageManager
-import com.example.storevisitmanagementsystem.util.Resource
+import com.example.storevisitmanagementsystem.util.NetworkMonitor
 import kotlinx.coroutines.launch
 
-class TaskListActivity : AppCompatActivity() {
+class TaskListActivity : AnimatedActivity() {
 
     private lateinit var binding: ActivityTaskListBinding
     private lateinit var taskAdapter: TaskAdapter
@@ -59,11 +63,24 @@ class TaskListActivity : AppCompatActivity() {
         setupListeners()
         observeViewModel()
 
+        if (savedInstanceState == null) {
+            animateFabEntrance()
+        }
+
         listUserId = viewModel.getActiveUserId()
         listUserId?.let { userId ->
             viewModel.observeTasksForStore(storeId)
             SyncManager.scheduleSync(applicationContext, userId)
         }
+    }
+
+    private fun animateFabEntrance() {
+        binding.fabAddTask.animateEntrance(
+            fromScale = 0f,
+            startDelay = 250L,
+            duration = 300L,
+            interpolator = android.view.animation.OvershootInterpolator(1.2f)
+        )
     }
 
     override fun onStart() {
@@ -82,7 +99,7 @@ class TaskListActivity : AppCompatActivity() {
                 if (viewModel.getActiveUserId() != task.userId) {
                     LoginActivity.requireSignIn(this)
                 } else {
-                    startActivity(TaskDetailActivity.createIntent(this, task, storeName))
+                    navigateForward(TaskDetailActivity.createIntent(this, task, storeName))
                 }
             },
             onCompleteToggle = { task ->
@@ -105,17 +122,17 @@ class TaskListActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.btnBack.setOnClickListener {
+        binding.btnBack.setupPressScaleFeedback(onSingleClick = {
             finish()
-        }
+        })
 
-        binding.fabAddTask.setOnClickListener {
+        binding.fabAddTask.setupPressScaleFeedback(onSingleClick = {
             val intent = Intent(this, TaskCreateEditActivity::class.java).apply {
                 putExtra(Constants.EXTRA_STORE_ID, storeId)
                 putExtra(Constants.EXTRA_STORE_NAME, storeName)
             }
-            startActivity(intent)
-        }
+            navigateForward(intent)
+        })
 
         binding.chipGroupStatus.setOnCheckedStateChangeListener { _, checkedIds ->
             if (checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
@@ -144,10 +161,18 @@ class TaskListActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
+                    NetworkMonitor.collectOfflineBanner(
+                        binding.layoutOfflineBanner.layoutOfflineBannerRoot,
+                        binding.layoutOfflineBanner.ivOfflineBannerIcon,
+                        binding.layoutOfflineBanner.tvOfflineBannerText
+                    )
+                }
+
+                launch {
                     viewModel.filteredTasks.collect { list ->
                         taskAdapter.submitList(list)
                         if (list.isEmpty()) {
-                            binding.tvEmptyTasks.visibility = View.VISIBLE
+                            binding.tvEmptyTasks.showWithFade()
                         } else {
                             binding.tvEmptyTasks.visibility = View.GONE
                         }

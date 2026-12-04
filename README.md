@@ -58,8 +58,9 @@ The SQLite-backed mock database is pre-seeded with two synthetic test accounts:
    ```
 
 4. **Build APKs:**
-   - Bootcamp demo APK — `./gradlew app:assembleDebug -Pday17BackendHost=192.168.1.102` (`app/build/outputs/apk/debug/app-debug.apk`)
-   - Unsigned release output — `./gradlew app:assembleRelease -Pday17BackendHost=192.168.1.102` (`app/build/outputs/apk/release/app-release-unsigned.apk`)
+   - Debug APK — `./gradlew app:assembleDebug`. The emulator uses `10.0.2.2:3000`. For a USB-connected physical device, run `adb reverse tcp:3000 tcp:3000` to reach the development server through `127.0.0.1:3000`.
+   - To use a LAN backend, build with `./gradlew app:assembleDebug -Pday17BackendHost=<development-host>`. An explicit host overrides the emulator and physical-device defaults.
+   - Unsigned release output — `./gradlew app:assembleRelease` (`app/build/outputs/apk/release/app-release-unsigned.apk`).
 
 ---
 

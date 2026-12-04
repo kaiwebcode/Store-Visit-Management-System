@@ -21,14 +21,23 @@ class LoginViewModel(
     private val _isLoggedIn = MutableStateFlow<Boolean>(authRepository.isLoggedIn())
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
+    private var navigationClaimed = false
+
+    fun claimNavigation(): Boolean {
+        if (navigationClaimed) return false
+        navigationClaimed = true
+        return true
+    }
+
     fun login(username: String, pass: String) {
+        if (navigationClaimed || _loginState.value is Resource.Loading || _loginState.value is Resource.Success) return
         if (username.isBlank() || pass.isBlank()) {
             _loginState.value = Resource.Error("Please enter both username and password.")
             return
         }
 
+        _loginState.value = Resource.Loading()
         viewModelScope.launch {
-            _loginState.value = Resource.Loading()
             val result = authRepository.login(username.trim(), pass.trim())
             _loginState.value = result
             if (result is Resource.Success) {

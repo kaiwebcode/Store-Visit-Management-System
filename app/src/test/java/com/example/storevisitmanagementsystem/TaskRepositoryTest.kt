@@ -152,6 +152,22 @@ class TaskRepositoryTest {
     }
 
     @Test
+    fun `replayed create identity preserves the original task and queue entry`() = runTest {
+        val first = repository.createTaskOnce("tsk_stable", "usr_001", "str_101", "First", "", "GENERAL", "MEDIUM") { true }
+        val recreated = TaskRepositoryImpl(fakeTaskDao)
+        val second = recreated.createTaskOnce("tsk_stable", "usr_001", "str_101", "Second", "", "GENERAL", "MEDIUM") { true }
+
+        assertEquals(first.data, second.data)
+        assertEquals("First", fakeTaskDao.tasks.single().title)
+        assertEquals("CREATE", fakeTaskDao.syncOps.single().operationType)
+
+        val wrongAccount = recreated.createTaskOnce("tsk_stable", "another_user", "str_101", "Other", "", "GENERAL", "MEDIUM") { true }
+        assertTrue(wrongAccount is Resource.Error)
+        assertEquals("usr_001", fakeTaskDao.tasks.single().userId)
+        assertEquals(1, fakeTaskDao.syncOps.size)
+    }
+
+    @Test
     fun `mutations reject another user or store without queuing changes`() = runTest {
         repository.createTask("usr_001", "str_101", "Original", "", "GENERAL", "MEDIUM")
         val task = fakeTaskDao.tasks.single()
@@ -218,6 +234,9 @@ class TaskRepositoryTest {
         override fun getTaskById(taskId: String, userId: String, storeId: String): Flow<TaskEntity?> {
             return flowOf(getTaskByIdSync(taskId, userId, storeId))
         }
+
+        override fun getTaskByIdIncludingDeleted(taskId: String): TaskEntity? =
+            tasks.find { it.taskId == taskId }
 
         override fun getTaskByIdSync(taskId: String, userId: String, storeId: String): TaskEntity? {
             return tasks.find {

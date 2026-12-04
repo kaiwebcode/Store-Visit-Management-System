@@ -5,37 +5,45 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import com.example.storevisitmanagementsystem.sync.InFlightSync
-import com.example.storevisitmanagementsystem.sync.SyncManager
-import com.example.storevisitmanagementsystem.data.repository.PreferencesAssignedStoreCache
-import kotlinx.coroutines.flow.combine
 import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
+import com.example.storevisitmanagementsystem.R
 import com.example.storevisitmanagementsystem.data.local.db.AppDatabase
 import com.example.storevisitmanagementsystem.data.local.db.entity.TaskEntity
 import com.example.storevisitmanagementsystem.data.local.preferences.TokenManagerImpl
 import com.example.storevisitmanagementsystem.data.remote.api.ApiClient
 import com.example.storevisitmanagementsystem.data.repository.AuthRepositoryImpl
 import com.example.storevisitmanagementsystem.data.repository.PhotoRepositoryImpl
-import com.example.storevisitmanagementsystem.data.repository.TaskRepositoryImpl
+import com.example.storevisitmanagementsystem.data.repository.PreferencesAssignedStoreCache
 import com.example.storevisitmanagementsystem.data.repository.StoreRepositoryImpl
+import com.example.storevisitmanagementsystem.data.repository.TaskRepositoryImpl
 import com.example.storevisitmanagementsystem.databinding.ActivityTaskDetailBinding
-import com.example.storevisitmanagementsystem.util.Constants
+import com.example.storevisitmanagementsystem.sync.InFlightSync
+import com.example.storevisitmanagementsystem.sync.SyncManager
 import com.example.storevisitmanagementsystem.ui.auth.LoginActivity
+import com.example.storevisitmanagementsystem.util.AnimationUtils.flashShutter
+import com.example.storevisitmanagementsystem.ui.AnimatedActivity
+import com.example.storevisitmanagementsystem.util.AnimationUtils.animateEntrance
+import com.example.storevisitmanagementsystem.util.AnimationUtils.showWithFade
+import com.example.storevisitmanagementsystem.util.AnimationUtils.pulseScale
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setSyncingRotation
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setupPressScaleFeedback
+import com.example.storevisitmanagementsystem.util.Constants
 import com.example.storevisitmanagementsystem.util.ImageStorageManager
+import com.example.storevisitmanagementsystem.util.NetworkMonitor
 import com.example.storevisitmanagementsystem.util.Resource
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
 
-class TaskDetailActivity : AppCompatActivity() {
+class TaskDetailActivity : AnimatedActivity() {
 
     private lateinit var binding: ActivityTaskDetailBinding
     private lateinit var photoAdapter: PhotoAdapter
@@ -44,6 +52,7 @@ class TaskDetailActivity : AppCompatActivity() {
     private var taskId: String = ""
     private var currentTask: TaskEntity? = null
     private var isMutatingTask = false
+    private var lastSyncState: String? = null
 
     private var tempCaptureFile: File? = null
     private var captureUserId: String? = null
@@ -83,9 +92,11 @@ class TaskDetailActivity : AppCompatActivity() {
 
         if (file != null) {
             if (success && userId != null) {
+                binding.viewShutterFlash.flashShutter(180L)
                 viewModel.saveCapturedPhoto(file, taskId, userId, storeId, storeRepository)
             } else {
                 viewModel.discardCapture(file)
+                Toast.makeText(this@TaskDetailActivity, "Camera capture canceled or failed", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -131,20 +142,20 @@ class TaskDetailActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.btnBack.setOnClickListener {
+        binding.btnBack.setupPressScaleFeedback(onSingleClick = {
             finish()
-        }
+        })
 
-        binding.btnEditTask.setOnClickListener {
-            val task = currentTask ?: return@setOnClickListener
+        binding.btnEditTask.setupPressScaleFeedback(onSingleClick = {
+            val task = currentTask ?: return@setupPressScaleFeedback
             val intent = Intent(this, TaskCreateEditActivity::class.java).apply {
                 putExtra(Constants.EXTRA_TASK_ID, task.taskId)
                 putExtra(Constants.EXTRA_STORE_ID, task.storeId)
             }
-            startActivity(intent)
-        }
+            navigateForward(intent)
+        })
 
-        binding.btnDeleteTask.setOnClickListener {
+        binding.btnDeleteTask.setupPressScaleFeedback(onSingleClick = {
             AlertDialog.Builder(this)
                 .setTitle("Delete Task")
                 .setMessage("Are you sure you want to delete this task? This operation will be saved locally and queued for sync.")
@@ -153,15 +164,16 @@ class TaskDetailActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
-        }
+        })
 
-        binding.btnAddPhoto.setOnClickListener {
+        binding.btnAddPhoto.setupPressScaleFeedback(onSingleClick = {
             launchCameraCapture()
-        }
+        })
 
-        binding.btnToggleComplete.setOnClickListener {
+        binding.btnToggleComplete.setupPressScaleFeedback(onSingleClick = {
             runTaskMutation(action = viewModel::toggleTaskCompletion)
-        }
+        })
+
     }
 
     private fun runTaskMutation(
@@ -232,13 +244,21 @@ class TaskDetailActivity : AppCompatActivity() {
                 }
 
                 launch {
+                    NetworkMonitor.collectOfflineBanner(
+                        binding.layoutOfflineBanner.layoutOfflineBannerRoot,
+                        binding.layoutOfflineBanner.ivOfflineBannerIcon,
+                        binding.layoutOfflineBanner.tvOfflineBannerText
+                    )
+                }
+
+                launch {
                     viewModel.photoSaveState.collect { result ->
                         binding.pbPhotoProcessing.visibility =
                             if (result is Resource.Loading) View.VISIBLE else View.GONE
                         updateTaskActions()
                         when (result) {
                             is Resource.Success -> {
-                                Toast.makeText(this@TaskDetailActivity, "Photo evidence attached", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this@TaskDetailActivity, "Photo evidence saved locally and queued for upload", Toast.LENGTH_SHORT).show()
                                 val activeUser = viewModel.getActiveUserId()
                                 if (activeUser != null) {
                                     SyncManager.triggerImmediateSync(applicationContext, activeUser)
@@ -278,7 +298,7 @@ class TaskDetailActivity : AppCompatActivity() {
                     }.collect { photos ->
                         photoAdapter.submitList(photos)
                         if (photos.isEmpty()) {
-                            binding.tvNoPhotos.visibility = View.VISIBLE
+                            binding.tvNoPhotos.showWithFade()
                         } else {
                             binding.tvNoPhotos.visibility = View.GONE
                         }
@@ -294,8 +314,51 @@ class TaskDetailActivity : AppCompatActivity() {
         binding.tvCategoryBadge.text = task.category
         binding.tvPriorityBadge.text = task.priority
         binding.tvStatusBadge.text = task.status
-        binding.tvSyncStatus.text = "Sync: ${task.syncDisplayStatus()}"
         binding.tvCreatedAt.text = "Created: ${task.createdAt.take(19).replace('T', ' ')}"
+
+        val newSyncState = task.syncDisplayStatus()
+        when (newSyncState) {
+            "SYNCING" -> {
+                binding.ivDetailSyncIcon.setImageResource(R.drawable.ic_sync)
+                binding.ivDetailSyncIcon.setColorFilter(Color.parseColor("#1685FF"))
+                binding.ivDetailSyncIcon.setSyncingRotation(true)
+                binding.tvSyncStatus.text = "Syncing with Server..."
+                binding.tvSyncStatus.setTextColor(Color.parseColor("#1685FF"))
+                binding.tvDetailSyncSubtitle.text = "Uploading local changes to remote server."
+            }
+            "SYNCED" -> {
+                binding.ivDetailSyncIcon.setImageResource(R.drawable.ic_check)
+                binding.ivDetailSyncIcon.setColorFilter(Color.parseColor("#34D399"))
+                binding.ivDetailSyncIcon.setSyncingRotation(false)
+                binding.tvSyncStatus.text = "Synced with Server"
+                binding.tvSyncStatus.setTextColor(Color.parseColor("#34D399"))
+                binding.tvDetailSyncSubtitle.text = "All changes and photo evidence acknowledged by server."
+
+                if (lastSyncState == "SYNCING" || lastSyncState == "PENDING") {
+                    binding.ivDetailSyncIcon.pulseScale(1.3f, 200L)
+                }
+            }
+            "FAILED" -> {
+                binding.ivDetailSyncIcon.setImageResource(R.drawable.ic_error)
+                binding.ivDetailSyncIcon.setColorFilter(Color.parseColor("#F87171"))
+                binding.ivDetailSyncIcon.setSyncingRotation(false)
+                binding.tvSyncStatus.text = "Sync Failed"
+                binding.tvSyncStatus.setTextColor(Color.parseColor("#F87171"))
+                binding.tvDetailSyncSubtitle.text = task.syncError
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "$it\nLocal changes preserved." }
+                    ?: "Server sync failed. Local changes preserved."
+            }
+            else -> { // PENDING
+                binding.ivDetailSyncIcon.setImageResource(R.drawable.ic_clock)
+                binding.ivDetailSyncIcon.setColorFilter(Color.parseColor("#FBBF24"))
+                binding.ivDetailSyncIcon.setSyncingRotation(false)
+                binding.tvSyncStatus.text = "Pending Sync"
+                binding.tvSyncStatus.setTextColor(Color.parseColor("#FBBF24"))
+                binding.tvDetailSyncSubtitle.text = "Changes saved locally in Room database and queued."
+            }
+        }
+        lastSyncState = newSyncState
 
         val isCompleted = task.status.uppercase() == "COMPLETED"
         if (isCompleted) {
@@ -320,11 +383,18 @@ class TaskDetailActivity : AppCompatActivity() {
             setPadding(16, 16, 16, 16)
         }
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Photo Evidence")
             .setView(imageView)
             .setPositiveButton("Close", null)
-            .show()
+            .create()
+
+        dialog.show()
+
+        imageView.animateEntrance(
+            fromScale = 0.8f,
+            interpolator = android.view.animation.OvershootInterpolator(1.1f)
+        )
     }
 
     companion object {

@@ -49,6 +49,28 @@ class TaskRepositoryImpl(
         priority: String,
         dueDate: String?,
         isSessionCurrent: () -> Boolean
+    ): Resource<TaskEntity> = createTaskOnce(
+        taskId = "tsk_${UUID.randomUUID()}",
+        userId = userId,
+        storeId = storeId,
+        title = title,
+        description = description,
+        category = category,
+        priority = priority,
+        dueDate = dueDate,
+        isSessionCurrent = isSessionCurrent
+    )
+
+    internal suspend fun createTaskOnce(
+        taskId: String,
+        userId: String,
+        storeId: String,
+        title: String,
+        description: String,
+        category: String,
+        priority: String,
+        dueDate: String? = null,
+        isSessionCurrent: () -> Boolean
     ): Resource<TaskEntity> {
         if (title.isBlank()) {
             return Resource.Error("Task title cannot be blank.")
@@ -57,7 +79,6 @@ class TaskRepositoryImpl(
             return Resource.Error("Invalid store or user identity.")
         }
 
-        val taskId = "tsk_${UUID.randomUUID().toString().take(12)}"
         val timestamp = currentTimestamp()
 
         val taskEntity = TaskEntity(
@@ -79,6 +100,10 @@ class TaskRepositoryImpl(
         return try {
             runInTransaction {
                 check(isSessionCurrent()) { "The session or selected store has changed." }
+                taskDao.getTaskByIdIncludingDeleted(taskId)?.let {
+                    check(it.userId == userId && it.storeId == storeId) { "This draft belongs to another account or store." }
+                    return@runInTransaction Resource.Success(it)
+                }
                 val nextSeq = (appDatabase?.syncQueueDao()?.getMaxSequenceNumber() ?: 0L) + 1L
                 val syncOp = SyncQueueEntity(
                     operationId = "op_${UUID.randomUUID().toString().take(12)}",
@@ -93,8 +118,8 @@ class TaskRepositoryImpl(
                 )
                 taskDao.insertTask(taskEntity)
                 taskDao.insertSyncQueue(syncOp)
+                Resource.Success(taskEntity)
             }
-            Resource.Success(taskEntity)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

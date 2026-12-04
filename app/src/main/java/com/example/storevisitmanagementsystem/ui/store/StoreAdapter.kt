@@ -9,12 +9,17 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.example.storevisitmanagementsystem.data.remote.model.StoreDto
 import com.example.storevisitmanagementsystem.databinding.ItemStoreBinding
+import com.example.storevisitmanagementsystem.util.AnimationUtils.animateItemEntrance
+import com.example.storevisitmanagementsystem.util.AnimationUtils.pulseScale
+import com.example.storevisitmanagementsystem.util.AnimationUtils.resetAnimationState
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setupPressScaleFeedback
 
 class StoreAdapter(
-    private val onStoreClick: (StoreDto) -> Unit
+    private val onStoreClick: (String) -> Unit
 ) : ListAdapter<StoreDto, StoreAdapter.StoreViewHolder>(DiffCallback) {
 
     private var selectedStoreId: String? = null
+    private val seenStoreIds = HashSet<String>()
 
     fun setSelectedStoreId(id: String?) {
         val oldId = selectedStoreId
@@ -35,13 +40,23 @@ class StoreAdapter(
 
     override fun onBindViewHolder(holder: StoreViewHolder, position: Int) {
         val item = getItem(position)
-        holder.bind(item, item.id == selectedStoreId)
+        holder.bind(item, item.id == selectedStoreId, position)
+    }
+
+    override fun onViewRecycled(holder: StoreViewHolder) {
+        holder.resetState()
+        super.onViewRecycled(holder)
     }
 
     inner class StoreViewHolder(private val binding: ItemStoreBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(store: StoreDto, isSelected: Boolean) {
+        fun resetState() {
+            binding.cardStore.resetAnimationState()
+        }
+
+        fun bind(store: StoreDto, isSelected: Boolean, position: Int) {
+            resetState()
             binding.tvStoreName.text = store.name
             binding.tvStoreCode.text = store.code
             binding.tvStoreAddress.text = store.address
@@ -64,9 +79,14 @@ class StoreAdapter(
                 binding.tvSelectedIndicator.visibility = View.GONE
             }
 
-            binding.root.setOnClickListener {
-                onStoreClick(store)
-            }
+            if (seenStoreIds.add(store.id)) binding.cardStore.animateItemEntrance(position)
+
+            binding.cardStore.setupPressScaleFeedback(onSingleClick = {
+                if (bindingAdapterPosition != RecyclerView.NO_POSITION) {
+                    binding.cardStore.pulseScale(1.03f, 150L)
+                    onStoreClick(store.id)
+                }
+            })
         }
     }
 

@@ -7,7 +7,9 @@ import androidx.work.WorkerParameters
 import com.example.storevisitmanagementsystem.data.local.db.AppDatabase
 import com.example.storevisitmanagementsystem.data.local.preferences.TokenManagerImpl
 import com.example.storevisitmanagementsystem.data.remote.api.ApiClient
+import com.example.storevisitmanagementsystem.data.repository.SyncRecovery
 import com.example.storevisitmanagementsystem.data.repository.SyncRepositoryImpl
+import com.example.storevisitmanagementsystem.data.repository.syncRecovery
 import com.example.storevisitmanagementsystem.util.Resource
 
 class SyncWorker(
@@ -47,17 +49,16 @@ class SyncWorker(
             }
             is Resource.Error -> {
                 val msg = result.message ?: ""
-                when {
-                    msg.startsWith("HTTP 401") || msg.startsWith("No active session") ||
-                        msg.startsWith("Local-only session") -> {
+                when (result.syncRecovery) {
+                    SyncRecovery.SIGN_IN -> {
                         Log.i(TAG, "SyncWorker $id paused waiting for backend sign-in: $msg")
                         Result.success()
                     }
-                    msg.startsWith("Permanent error") -> {
+                    SyncRecovery.REJECTED -> {
                         Log.w(TAG, "SyncWorker $id paused due to permanent request rejection: $msg")
                         Result.success()
                     }
-                    else -> {
+                    SyncRecovery.BACKOFF -> {
                         Log.w(TAG, "SyncWorker $id transient failure: $msg. Scheduling exponential backoff retry (attempt ${runAttemptCount + 1}).")
                         Result.retry()
                     }
