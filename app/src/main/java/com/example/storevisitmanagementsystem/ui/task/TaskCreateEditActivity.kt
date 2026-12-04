@@ -4,7 +4,8 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Toast
 import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.storevisitmanagementsystem.data.local.db.AppDatabase
 import com.example.storevisitmanagementsystem.data.local.preferences.TokenManagerImpl
@@ -19,16 +20,26 @@ import com.example.storevisitmanagementsystem.ui.auth.LoginActivity
 import com.example.storevisitmanagementsystem.util.Constants
 import com.example.storevisitmanagementsystem.util.ImageStorageManager
 import com.example.storevisitmanagementsystem.util.Resource
+import com.example.storevisitmanagementsystem.ui.AnimatedActivity
+import com.example.storevisitmanagementsystem.sync.SyncManager
+import com.example.storevisitmanagementsystem.util.AnimationUtils.animateAlpha
+import com.example.storevisitmanagementsystem.util.AnimationUtils.animateEntrance
+import com.example.storevisitmanagementsystem.util.AnimationUtils.isAnimationEnabled
+import com.example.storevisitmanagementsystem.util.AnimationUtils.waitForFeedback
+import com.example.storevisitmanagementsystem.util.AnimationUtils.pulseScale
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setupPressScaleFeedback
+import com.example.storevisitmanagementsystem.util.AnimationUtils.shake
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
-class TaskCreateEditActivity : AppCompatActivity() {
+class TaskCreateEditActivity : AnimatedActivity() {
 
     private lateinit var binding: ActivityTaskCreateEditBinding
 
     private var storeId: String = ""
     private var taskId: String? = null
     private var taskLoaded = false
+    private val editor: TaskEditorViewModel by viewModels()
 
     private val storeRepository by lazy {
         StoreRepositoryImpl(
@@ -63,15 +74,34 @@ class TaskCreateEditActivity : AppCompatActivity() {
         taskId = intent.getStringExtra(Constants.EXTRA_TASK_ID)?.takeIf { it.isNotBlank() }
 
         setupListeners()
+        observeSave()
         taskId?.let { id ->
             binding.tvScreenTitle.text = "Edit Task"
             loadTaskDetails(id, restoreDraft = savedInstanceState?.getBoolean(STATE_TASK_LOADED) == true)
+        }
+
+        if (savedInstanceState == null && taskId == null) {
+            playFormEntranceAnimation()
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_TASK_LOADED, taskLoaded)
+    }
+
+    private fun playFormEntranceAnimation() {
+        val views = listOf(
+            binding.etTitle,
+            binding.etDescription,
+            binding.chipGroupCategory,
+            binding.chipGroupPriority,
+            binding.btnSaveTask
+        )
+
+        views.forEachIndexed { index, view ->
+            view.animateEntrance(offsetY = 25f, startDelay = 120L + index * 45L, duration = 260L)
+        }
     }
 
     private fun loadTaskDetails(taskId: String, restoreDraft: Boolean) {
@@ -131,12 +161,11 @@ class TaskCreateEditActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.btnBack.setOnClickListener {
-            finish()
-        }
+        binding.btnBack.setupPressScaleFeedback(onSingleClick = { finish() })
 
-        binding.btnSaveTask.setOnClickListener {
+        binding.btnSaveTask.setupPressScaleFeedback(onSingleClick = {
             val editingTaskId = taskId
+            val activeStoreId = storeId
             val title = binding.etTitle.text.toString().trim()
             val description = binding.etDescription.text.toString().trim()
             val category = getSelectedCategory()
@@ -145,71 +174,98 @@ class TaskCreateEditActivity : AppCompatActivity() {
             if (title.isBlank()) {
                 binding.tvError.text = "Please enter a valid task title."
                 binding.tvError.visibility = View.VISIBLE
-                return@setOnClickListener
+                binding.tvError.shake()
+                return@setupPressScaleFeedback
             }
 
             if (storeId.isBlank()) {
                 binding.tvError.text = "Invalid store reference."
                 binding.tvError.visibility = View.VISIBLE
-                return@setOnClickListener
+                binding.tvError.shake()
+                return@setupPressScaleFeedback
             }
 
-            binding.tvError.visibility = View.GONE
-            binding.pbSaving.visibility = View.VISIBLE
-            binding.btnSaveTask.isEnabled = false
-
-            lifecycleScope.launch {
-                val userId = viewModel.getActiveUserId()
+            val userId = viewModel.getActiveUserId()
+            val tasks = taskRepository
+            val stores = storeRepository
+            val appContext = applicationContext
+            editor.save { createId ->
                 val result = when {
                     userId == null -> Resource.Error("No active user.")
-                    editingTaskId != null -> taskRepository.updateTask(
+                    editingTaskId != null -> tasks.updateTask(
                         userId = userId,
                         taskId = editingTaskId,
-                        storeId = storeId,
+                        storeId = activeStoreId,
                         title = title,
                         description = description,
                         category = category,
                         priority = priority
                     )
                     else -> {
-                        val authorization = storeRepository.validateSelectedStoreLocally(userId, storeId)
+                        val authorization = stores.validateSelectedStoreLocally(userId, activeStoreId)
                         val token = authorization.data
                         if (token == null) {
                             Resource.Error(authorization.message ?: "Could not verify the selected store.")
                         } else {
-                            taskRepository.createTask(
+                            tasks.createTaskOnce(
+                                taskId = createId,
                                 userId = userId,
-                                storeId = storeId,
+                                storeId = activeStoreId,
                                 title = title,
                                 description = description,
                                 category = category,
                                 priority = priority,
-                                isSessionCurrent = { storeRepository.isSelectedStoreSession(userId, storeId, token) }
+                                isSessionCurrent = { stores.isSelectedStoreSession(userId, activeStoreId, token) }
                             )
                         }
                     }
                 }
 
-                binding.pbSaving.visibility = View.GONE
-                binding.btnSaveTask.isEnabled = true
-
                 when (result) {
                     is Resource.Success -> {
-                        if (userId != null) {
-                            com.example.storevisitmanagementsystem.sync.SyncManager.triggerImmediateSync(applicationContext, userId)
+                        if (userId != null) SyncManager.triggerImmediateSync(appContext, userId)
+                        Resource.Success(Unit)
+                    }
+                    is Resource.Error -> Resource.Error(result.message ?: "Could not save the task.")
+                    else -> Resource.Error("Could not save the task.")
+                }
+            }
+        })
+    }
+
+    private fun observeSave() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                editor.saveState.collect { result ->
+                    binding.pbSaving.visibility = if (result is Resource.Loading) View.VISIBLE else View.GONE
+                    binding.btnSaveTask.isEnabled = result !is Resource.Loading && result !is Resource.Success
+                    when (result) {
+                        is Resource.Loading -> {
+                            binding.tvError.visibility = View.GONE
+                            binding.btnSaveTask.animateAlpha(0.7f)
                         }
-                        Toast.makeText(
-                            this@TaskCreateEditActivity,
-                            if (editingTaskId != null) "Task updated" else "Task created successfully",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        finish()
+                        is Resource.Success -> {
+                            binding.tvError.visibility = View.GONE
+                            binding.btnSaveTask.text = "✓ SAVED LOCALLY"
+                            binding.btnSaveTask.animateAlpha(1f)
+                            binding.btnSaveTask.pulseScale(1.08f, 200L)
+                            waitForFeedback(isAnimationEnabled)
+                            Toast.makeText(
+                                this@TaskCreateEditActivity,
+                                if (taskId != null) "Task updated locally and queued for sync"
+                                else "Task created locally and queued for sync",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            finish()
+                        }
+                        is Resource.Error -> {
+                            binding.btnSaveTask.animateAlpha(1f)
+                            binding.tvError.text = result.message
+                            binding.tvError.visibility = View.VISIBLE
+                            binding.tvError.shake()
+                        }
+                        null -> Unit
                     }
-                    is Resource.Error -> {
-                        binding.tvError.text = result.message
-                        binding.tvError.visibility = View.VISIBLE
-                    }
-                    else -> {}
                 }
             }
         }

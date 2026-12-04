@@ -35,6 +35,10 @@ public interface TaskDao {
     @Query("SELECT * FROM tasks WHERE task_id = :taskId AND user_id = :userId AND store_id = :storeId AND is_deleted = 0 LIMIT 1")
     TaskEntity getTaskByIdSync(String taskId, String userId, String storeId);
 
+    @Nullable
+    @Query("SELECT * FROM tasks WHERE task_id = :taskId LIMIT 1")
+    TaskEntity getTaskByIdIncludingDeleted(String taskId);
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insertTask(TaskEntity task);
 

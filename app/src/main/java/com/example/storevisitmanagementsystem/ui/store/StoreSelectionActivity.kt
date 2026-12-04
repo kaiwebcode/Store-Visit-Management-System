@@ -6,7 +6,6 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -17,13 +16,18 @@ import com.example.storevisitmanagementsystem.data.repository.AuthRepositoryImpl
 import com.example.storevisitmanagementsystem.data.repository.PreferencesAssignedStoreCache
 import com.example.storevisitmanagementsystem.data.repository.StoreRepositoryImpl
 import com.example.storevisitmanagementsystem.databinding.ActivityStoreSelectionBinding
+import com.example.storevisitmanagementsystem.data.remote.model.StoreDto
+import com.example.storevisitmanagementsystem.util.AnimationUtils.showWithFade
 import com.example.storevisitmanagementsystem.ui.auth.LoginActivity
 import com.example.storevisitmanagementsystem.ui.task.TaskListActivity
 import com.example.storevisitmanagementsystem.util.Constants
 import com.example.storevisitmanagementsystem.util.Resource
+import com.example.storevisitmanagementsystem.ui.AnimatedActivity
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setupPressScaleFeedback
+import com.example.storevisitmanagementsystem.util.NetworkMonitor
 import kotlinx.coroutines.launch
 
-class StoreSelectionActivity : AppCompatActivity() {
+class StoreSelectionActivity : AnimatedActivity() {
 
     private lateinit var binding: ActivityStoreSelectionBinding
     private lateinit var storeAdapter: StoreAdapter
@@ -50,9 +54,10 @@ class StoreSelectionActivity : AppCompatActivity() {
     private fun setupUI() {
         binding.tvGreeting.text = "Welcome, ${viewModel.getActiveUserName()}"
 
-        storeAdapter = StoreAdapter { store ->
-            viewModel.selectStore(store)
-            navigateToTaskList(store.id, store.name)
+        storeAdapter = StoreAdapter { storeId ->
+            storeAdapter.currentList.firstOrNull { it.id == storeId }?.let { store ->
+                openTaskList(store) { viewModel.selectStore(store) }
+            }
         }
 
         binding.rvStores.apply {
@@ -62,16 +67,13 @@ class StoreSelectionActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.btnLogout.setOnClickListener {
+        binding.btnLogout.setupPressScaleFeedback(onSingleClick = {
             viewModel.logout()
-        }
+        })
 
-        binding.cardSelectedStore.setOnClickListener {
-            val store = viewModel.selectedStore.value
-            if (store != null) {
-                navigateToTaskList(store.id, store.name)
-            }
-        }
+        binding.cardSelectedStore.setupPressScaleFeedback(onSingleClick = {
+            viewModel.selectedStore.value?.let { openTaskList(it) }
+        })
 
         binding.etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -85,6 +87,14 @@ class StoreSelectionActivity : AppCompatActivity() {
     private fun observeViewModel() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    NetworkMonitor.collectOfflineBanner(
+                        binding.layoutOfflineBanner.layoutOfflineBannerRoot,
+                        binding.layoutOfflineBanner.ivOfflineBannerIcon,
+                        binding.layoutOfflineBanner.tvOfflineBannerText
+                    )
+                }
+
                 launch {
                     viewModel.storesState.collect { resource ->
                         when (resource) {
@@ -100,7 +110,7 @@ class StoreSelectionActivity : AppCompatActivity() {
                                 storeAdapter.submitList(list)
                                 binding.tvStoreCount.text = "${list.size} stores"
                                 if (list.isEmpty()) {
-                                    binding.tvEmpty.visibility = View.VISIBLE
+                                    binding.tvEmpty.showWithFade()
                                 } else {
                                     binding.tvEmpty.visibility = View.GONE
                                 }
@@ -108,7 +118,7 @@ class StoreSelectionActivity : AppCompatActivity() {
                             is Resource.Error -> {
                                 binding.pbLoading.visibility = View.GONE
                                 binding.tvError.text = resource.message
-                                binding.tvError.visibility = View.VISIBLE
+                                binding.tvError.showWithFade()
                                 binding.tvEmpty.visibility = View.GONE
                             }
                         }
@@ -120,7 +130,7 @@ class StoreSelectionActivity : AppCompatActivity() {
                         if (store != null) {
                             storeAdapter.setSelectedStoreId(store.id)
                             binding.tvSelectedStoreInfo.text = "${store.name} (${store.code})"
-                            binding.cardSelectedStore.visibility = View.VISIBLE
+                            binding.cardSelectedStore.showWithFade()
                         } else {
                             binding.cardSelectedStore.visibility = View.GONE
                         }
@@ -136,12 +146,13 @@ class StoreSelectionActivity : AppCompatActivity() {
         }
     }
 
-    private fun navigateToTaskList(storeId: String, storeName: String) {
+    private fun openTaskList(store: StoreDto, onNavigate: () -> Unit = {}) {
+        if (navigatingToLogin || viewModel.shouldNavigateToLogin()) return
         val intent = Intent(this, TaskListActivity::class.java).apply {
-            putExtra(Constants.EXTRA_STORE_ID, storeId)
-            putExtra(Constants.EXTRA_STORE_NAME, storeName)
+            putExtra(Constants.EXTRA_STORE_ID, store.id)
+            putExtra(Constants.EXTRA_STORE_NAME, store.name)
         }
-        startActivity(intent)
+        navigateForward(intent, onNavigate)
     }
 
     private fun navigateToLogin() {

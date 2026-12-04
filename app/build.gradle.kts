@@ -2,8 +2,8 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-val day17BackendHost = providers.gradleProperty("day17BackendHost").orElse("192.168.1.102")
-require(day17BackendHost.get().matches(Regex("[A-Za-z0-9.-]+"))) { "Invalid Day 17 backend host" }
+val day17BackendHost = providers.gradleProperty("day17BackendHost").orElse("")
+require(day17BackendHost.get().matches(Regex("[A-Za-z0-9.-]*"))) { "Invalid Day 17 backend host" }
 
 android {
     namespace = "com.example.storevisitmanagementsystem"

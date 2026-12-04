@@ -24,18 +24,33 @@
             android:scaleType="centerCrop"
             tools:src="@drawable/ic_photo" />
 
-        <TextView
-            android:id="@+id/tvUploadStatus"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
             android:layout_margin="4dp"
             android:background="@drawable/sv_badge"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="2dp"
-            android:textColor="@color/sv_text"
-            android:textSize="9sp"
-            tools:text="LOCAL" />
+            android:gravity="center_vertical"
+            android:paddingHorizontal="5dp"
+            android:paddingVertical="2dp">
+
+            <ImageView
+                android:id="@+id/ivUploadStatusIcon"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginEnd="3dp"
+                android:contentDescription="Photo sync status"
+                android:src="@drawable/ic_clock"
+                app:tint="#FBBF24" />
+
+            <TextView
+                android:id="@+id/tvUploadStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/sv_text"
+                android:textSize="9sp"
+                tools:text="LOCAL" />
+        </LinearLayout>
 
     </FrameLayout>
 

@@ -10,12 +10,20 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.storevisitmanagementsystem.R
 import com.example.storevisitmanagementsystem.data.local.db.entity.TaskEntity
 import com.example.storevisitmanagementsystem.databinding.ItemTaskBinding
+import com.example.storevisitmanagementsystem.util.AnimationUtils.animateItemEntrance
+import com.example.storevisitmanagementsystem.util.AnimationUtils.pulseScale
+import com.example.storevisitmanagementsystem.util.AnimationUtils.resetAnimationState
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setSyncingRotation
+import com.example.storevisitmanagementsystem.util.AnimationUtils.setupPressScaleFeedback
 
 class TaskAdapter(
     private val onTaskClick: (TaskEntity) -> Unit,
     private val onCompleteToggle: (TaskEntity) -> Unit,
     private val photoCountProvider: ((taskId: String, callback: (Int) -> Unit) -> Unit)? = null
 ) : ListAdapter<TaskEntity, TaskAdapter.TaskViewHolder>(DiffCallback) {
+
+    private val seenTaskIds = HashSet<String>()
+    private val previousSyncStates = HashMap<String, String>()
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TaskViewHolder {
         val binding = ItemTaskBinding.inflate(
@@ -28,25 +36,76 @@ class TaskAdapter(
 
     override fun onBindViewHolder(holder: TaskViewHolder, position: Int) {
         val item = getItem(position)
-        holder.bind(item)
+        holder.bind(item, position)
+    }
+
+    override fun onViewRecycled(holder: TaskViewHolder) {
+        holder.resetState()
+        super.onViewRecycled(holder)
     }
 
     inner class TaskViewHolder(private val binding: ItemTaskBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(task: TaskEntity) {
+        private var boundTaskId: String? = null
+
+        fun resetState() {
+            boundTaskId = null
+            binding.cardTask.resetAnimationState()
+            binding.ivSyncStatusIcon.setSyncingRotation(false)
+            binding.ivSyncStatusIcon.resetAnimationState()
+            binding.btnCompleteToggle.resetAnimationState()
+        }
+
+        fun bind(task: TaskEntity, position: Int) {
+            binding.cardTask.resetAnimationState()
+            binding.btnCompleteToggle.resetAnimationState()
+            binding.ivSyncStatusIcon.setSyncingRotation(false)
+            binding.ivSyncStatusIcon.resetAnimationState()
             binding.tvTaskTitle.text = task.title
             binding.tvTaskDescription.text = task.description.ifBlank { "No description provided." }
             binding.tvCategoryBadge.text = task.category
             binding.tvPriorityBadge.text = task.priority
-            binding.tvStatusText.text = "${task.status} | Sync: ${task.syncDisplayStatus()}"
-            val statusColor = when (task.syncStatus.uppercase()) {
-                "SYNCED" -> Color.parseColor("#34D399") // sv_success
-                "SYNCING" -> Color.parseColor("#1685FF") // sv_accent
-                "SYNC_FAILED" -> Color.parseColor("#F87171") // error red
-                else -> Color.parseColor("#FBBF24") // pending amber
+
+            // Sync State Indicator & Animation Logic
+            val oldSyncState = previousSyncStates[task.taskId]
+            val newSyncState = task.syncDisplayStatus()
+            previousSyncStates[task.taskId] = newSyncState
+
+            when (newSyncState) {
+                "SYNCING" -> {
+                    binding.ivSyncStatusIcon.setImageResource(R.drawable.ic_sync)
+                    binding.ivSyncStatusIcon.setColorFilter(Color.parseColor("#1685FF"))
+                    binding.ivSyncStatusIcon.setSyncingRotation(true)
+                    binding.tvStatusText.text = "${task.status} | SYNCING"
+                    binding.tvStatusText.setTextColor(Color.parseColor("#1685FF"))
+                }
+                "SYNCED" -> {
+                    binding.ivSyncStatusIcon.setImageResource(R.drawable.ic_check)
+                    binding.ivSyncStatusIcon.setColorFilter(Color.parseColor("#34D399"))
+                    binding.ivSyncStatusIcon.setSyncingRotation(false)
+                    binding.tvStatusText.text = "${task.status} | SYNCED"
+                    binding.tvStatusText.setTextColor(Color.parseColor("#34D399"))
+
+                    if (oldSyncState == "SYNCING" || oldSyncState == "PENDING") {
+                        binding.ivSyncStatusIcon.pulseScale(1.3f, 200L)
+                    }
+                }
+                "FAILED" -> {
+                    binding.ivSyncStatusIcon.setImageResource(R.drawable.ic_error)
+                    binding.ivSyncStatusIcon.setColorFilter(Color.parseColor("#F87171"))
+                    binding.ivSyncStatusIcon.setSyncingRotation(false)
+                    binding.tvStatusText.text = "${task.status} | FAILED"
+                    binding.tvStatusText.setTextColor(Color.parseColor("#F87171"))
+                }
+                else -> { // PENDING
+                    binding.ivSyncStatusIcon.setImageResource(R.drawable.ic_clock)
+                    binding.ivSyncStatusIcon.setColorFilter(Color.parseColor("#FBBF24"))
+                    binding.ivSyncStatusIcon.setSyncingRotation(false)
+                    binding.tvStatusText.text = "${task.status} | PENDING"
+                    binding.tvStatusText.setTextColor(Color.parseColor("#FBBF24"))
+                }
             }
-            binding.tvStatusText.setTextColor(statusColor)
 
             // Priority Badge Colors
             val priorityColor = when (task.priority.uppercase()) {
@@ -69,18 +128,26 @@ class TaskAdapter(
                 binding.tvTaskTitle.paintFlags = binding.tvTaskTitle.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
             }
 
-            // Photo Count Callback
+            if (boundTaskId != task.taskId) binding.tvPhotoCount.text = "0"
+            boundTaskId = task.taskId
             photoCountProvider?.invoke(task.taskId) { count ->
-                binding.tvPhotoCount.text = count.toString()
+                if (boundTaskId == task.taskId) binding.tvPhotoCount.text = count.toString()
             }
 
-            binding.btnCompleteToggle.setOnClickListener {
+            // Entrance animation (played only once per task ID)
+            if (seenTaskIds.add(task.taskId)) {
+                binding.cardTask.animateItemEntrance(position)
+            }
+
+            // Press & Release feedback
+            binding.btnCompleteToggle.setupPressScaleFeedback(onSingleClick = {
+                binding.btnCompleteToggle.pulseScale(1.25f, 180L)
                 onCompleteToggle(task)
-            }
+            })
 
-            binding.root.setOnClickListener {
+            binding.cardTask.setupPressScaleFeedback(onSingleClick = {
                 onTaskClick(task)
-            }
+            })
         }
     }
 

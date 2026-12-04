@@ -374,6 +374,9 @@ class SyncRepositoryTest {
         override fun getTasksForStore(userId: String, storeId: String): Flow<List<TaskEntity>> = flowOf(tasks)
         override fun getTasksForStoreSync(userId: String, storeId: String): List<TaskEntity> = tasks
         override fun getTaskById(taskId: String, userId: String, storeId: String): Flow<TaskEntity?> = flowOf(tasks.find { it.taskId == taskId })
+        override fun getTaskByIdIncludingDeleted(taskId: String): TaskEntity? =
+            tasks.find { it.taskId == taskId }
+
         override fun getTaskByIdSync(taskId: String, userId: String, storeId: String): TaskEntity? = tasks.find { it.taskId == taskId }
         override fun insertTask(task: TaskEntity) { tasks.removeAll { it.taskId == task.taskId }; tasks.add(task) }
         override fun updateTask(task: TaskEntity) { tasks.removeAll { it.taskId == task.taskId }; tasks.add(task) }

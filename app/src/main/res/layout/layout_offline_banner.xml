@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/layoutOfflineBannerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#1E293B"
+    android:elevation="6dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="10dp"
+    android:visibility="gone"
+    tools:visibility="visible">
+
+    <ImageView
+        android:id="@+id/ivOfflineBannerIcon"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="Offline Status"
+        android:src="@drawable/ic_clock"
+        app:tint="#FBBF24" />
+
+    <TextView
+        android:id="@+id/tvOfflineBannerText"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:textColor="#F8FAFC"
+        android:textSize="13sp"
+        tools:text="You are offline. Changes saved locally and queued for sync." />
+
+</LinearLayout>
